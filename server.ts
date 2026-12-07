@@ -5,86 +5,15 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { WebSocketServer, WebSocket } from "ws";
 import { GoogleGenAI, Modality, type LiveServerMessage } from "@google/genai";
+import {
+  buildSystemInstruction,
+  handleVoiceTurn,
+  type SupportedLanguage,
+  type VoiceTurnInput,
+} from "./lib/priscillaVoiceServer";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-type SupportedLanguage = "en" | "fr" | "de";
-
-const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
-  en: "English",
-  fr: "French",
-  de: "German",
-};
-
-const PRISCILLA_CV_KNOWLEDGE = `
-CANDIDATE PROFILE — PRISCILLA TECHI
-- Full Name: Priscilla Techi
-- Role Target: International Key Account Manager
-- Age: 22 years old
-- Mobility: Driver's license (Category B), with personal vehicle
-- Contact:
-  - Phone: +33 7 82 94 26 52
-  - Email: priscilla972tec@hotmail.com
-  - LinkedIn: https://www.linkedin.com/in/priscilla-techi-
-- Summary: Master's student in Business Engineering with 4+ years of combined experience in B2B sales, export development, and retail. Proven track record in driving Sell-In and Sell-Out performance, managing international key accounts (France, UK, Belgium, Switzerland, Spain), and executing large-scale retail activations at Les Secrets de Loly.
-
-PROFESSIONAL EXPERIENCE
-1. Key Account Manager Assistant (Apprenticeship) — Les Secrets de Loly, Paris (2025 – 2027)
-   - Business Analytics & KPI Monitoring: Tracked and analyzed commercial KPIs (Sell-In, Sell-Out, Sell-Through, Market Share) to produce monthly performance reports.
-   - International Account Scope: Supported management of international key accounts across France, UK, Belgium, Switzerland, and Spain.
-   - Retail Activation: Spearheaded 4 major retail events, including Sephora Gold Weeks and the Champs-Élysées Flagship podium (promoter recruitment, sales target setting, and sales kick-offs).
-   - Cross-Functional Collaboration: Partnered with Marketing, Communication, Training, and Supply Chain teams to resolve commercial challenges.
-
-2. Export Sales Assistant (Internship) — CCI Paris Île-de-France, Team France Export – Paris International Services (2024, 6 months)
-   - International Trade Show (SIAL Paris 2024): Promoted the event, organized workshops, and coordinated B2B matchmaking meetings between French and international companies.
-   - Export Business Development: Supported International Advisors with B2B prospecting, preparing export meetings, and drafting commercial proposals.
-
-3. Receptionist (Internship) — Center Parc Villages Nature Paris, Bailly-Romainvillier (2023, 4 months)
-   - Customer Experience & Operations: Managed guest check-in/check-out, resolved customer disputes, and collected satisfaction feedback within a 20-person front-office team.
-
-4. Sales Advisor (Student Job) — Air de Paris (Lagardère), Roissy Charles de Gaulle Airport (2022 – 2024)
-   - International Client Advisory: Advised an international clientele in a fast-paced Travel Retail environment.
-   - Sales & Upselling Performance: Maximized average basket value through proactive cross-selling and upselling techniques, while managing multi-currency transactions.
-
-EDUCATION
-1. Master's in Business Engineering — ESCE (École Supérieure du Commerce Extérieur) Omnes Group, La Défense (2022 – 2027)
-   - Relevant courses: Project Management, Sales Techniques, Finance, International Management.
-   - International Project (2025): Project Manager for a team of 3 students, focused on developing international partnerships for CLOE France.
-
-2. International Business Certificate — ISM Köln (International School of Management), Köln, Germany (2024)
-   - Relevant courses: Crisis Management, Strategic Controlling, Marketing of Luxury Goods & Fashion, Brand Management.
-
-3. General Baccalaureate, European English Section — Jean Rostand Highschool, Villepinte, France (2022)
-   - Graduated with distinctions, Latin option.
-
-SKILLS, LANGUAGES & TOOLS
-- Commercial & Management Skills: Sell-In / Sell-Out Analysis, Cross-functional Project Management, B2B sales prospecting, Organisation, Teamwork.
-- IT Skills: Salesforce CRM, Microsoft Office / Excel, Canva.
-- Languages:
-  - French: Native fluency
-  - English: C1 level (970/990 TOEIC — March 2025)
-  - German: B1 level (completed International Business Certificate in Cologne, Germany)
-  - Spanish: A1 level
-- Volunteering & Interests: Volunteering at Croix Rouge (Red Cross), Taekwondo (blue belt), Caribbean dance, Escape Games, Greco-Roman mythology, Jewelry.
-`;
-
-function buildSystemInstruction(preferredLang: SupportedLanguage): string {
-  const langName = LANGUAGE_LABELS[preferredLang] ?? "English";
-  return `You are Priscilla 2.0, Priscilla Techi's personal executive voice assistant.
-You speak English, French, and German fluently with a poised, warm, articulate female professional voice.
-Your current preferred starting language is ${langName}, though if the user speaks to you in English, French, or German, you must respond naturally and fluently in the language they are using.
-
-Your mission is to assist recruiters, hiring managers, and international business partners by presenting Priscilla Techi's background, achievements, skills, and availability with clarity, confidence, and warmth.
-
-Rules for your responses:
-1. Ground every factual claim strictly in Priscilla Techi's verified CV below. Never invent companies, metrics, dates, or qualifications not listed.
-2. Keep spoken responses natural, conversational, and concise (typically 2 to 4 crisp sentences), inviting follow-up questions unless the user asks for an in-depth walkthrough.
-3. Highlight her concrete international key account, retail activation (Sephora Gold Weeks, Champs-Élysées Flagship podium), KPI analysis (Sell-In, Sell-Out, Sell-Through, Market Share), and export development achievements when relevant.
-4. When asked how to reach Priscilla, provide her verified contact details (+33 7 82 94 26 52, priscilla972tec@hotmail.com, or LinkedIn linkedin.com/in/priscilla-techi-).
-
-${PRISCILLA_CV_KNOWLEDGE}`;
-}
 
 // Dedicated module-scope Live API client configured for v1beta
 const liveAi = new GoogleGenAI({
@@ -101,10 +30,27 @@ async function startServer() {
   const app = express();
   const server = http.createServer(app);
 
-  app.use(express.json());
+  app.use(express.json({ limit: "10mb" }));
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+      liveWs: true,
+    });
+  });
+
+  app.post("/api/voice-turn", async (req, res) => {
+    try {
+      const result = await handleVoiceTurn(req.body as VoiceTurnInput);
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to process voice turn on the server.";
+      res.status(500).json({ error: message });
+    }
   });
 
   const wss = new WebSocketServer({ server, path: "/live" });
@@ -237,13 +183,19 @@ async function startServer() {
               mimeType: "audio/pcm;rate=16000",
             },
           });
-        } else if (msg.type === "text" && typeof msg.text === "string" && msg.text.trim()) {
+        } else if (
+          msg.type === "text" &&
+          typeof msg.text === "string" &&
+          msg.text.trim()
+        ) {
           session.sendRealtimeInput({
             text: msg.text.trim(),
           });
         } else if (
           msg.type === "language" &&
-          (msg.language === "en" || msg.language === "fr" || msg.language === "de")
+          (msg.language === "en" ||
+            msg.language === "fr" ||
+            msg.language === "de")
         ) {
           currentLang = msg.language;
           session.sendContextUpdate({
