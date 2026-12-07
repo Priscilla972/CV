@@ -1,0 +1,6 @@
+{
+  "name": "Priscilla Techi — Voice Assistant",
+  "description": "Minimalistic trilingual voice assistant for Priscilla Techi, International Key Account Manager, fluent in English, French, and German.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
